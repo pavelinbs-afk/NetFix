@@ -1,11 +1,11 @@
 {
     "TgWsProxy":  {
-                      "ReleaseDate":  "2026-11-21",
+                      "ReleaseDate":  "2026-12-21",
                       "Sha256":  "b51436e8960307316135e64ac14753b1f3b0e7a46afe1bd6081353b82de20f09",
                       "Version":  "1.10.4"
                   },
     "Zapret":  {
-                   "ReleaseDate":  "2026-11-21",
+                   "ReleaseDate":  "2026-12-21",
                    "Sha256":  "244314ae1c24538a0d751601da8e0c925c843371eec4456eb15f14c4fd6b7058",
                    "Version":  "1.10.3"
                }

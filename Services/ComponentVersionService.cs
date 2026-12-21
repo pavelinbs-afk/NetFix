@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using NetFix.Models;
 
@@ -12,64 +13,49 @@ public static class ComponentVersionService
 {
     private const string ZapretRepo = "Flowseal/zapret-discord-youtube";
     private const string TgWsProxyRepo = "Flowseal/tg-ws-proxy";
+    private const string DefaultZapretDir = @"C:\Zapret";
+    private static readonly string[] TgWsExeNames = ["TgWsProxy.exe", "tg-ws-proxy.exe", "tgwsproxy.exe"];
 
     public static async Task<(bool needsUpdate, string reason)> CheckIfUpdateNeededAsync(AppSettings settings)
     {
         try
         {
-            bool zapretCheck = settings.EnableZapret && !string.IsNullOrEmpty(settings.ZapretPath) && File.Exists(settings.ZapretPath);
-            bool tgWsProxyCheck = settings.EnableTgWsProxy && !string.IsNullOrEmpty(settings.TgWsProxyPath) && File.Exists(settings.TgWsProxyPath);
+            string zapretPath = ResolveZapretPath(settings);
+            string tgWsPath = ResolveTgWsPath(settings);
 
-            if (!zapretCheck && !tgWsProxyCheck)
-            {
+            bool zapretInstalled = settings.EnableZapret && File.Exists(zapretPath);
+            bool tgWsInstalled = settings.EnableTgWsProxy && File.Exists(tgWsPath);
+
+            if (!zapretInstalled && !tgWsInstalled)
                 return (true, "Компоненты не установлены");
-            }
 
             bool zapretNeedsUpdate = false;
-            bool tgWsProxyNeedsUpdate = false;
+            bool tgWsNeedsUpdate = false;
 
-            if (zapretCheck)
+            if (zapretInstalled)
             {
-                var zapretVersion = GetInstalledZapretVersion(settings.ZapretPath);
-                var latestZapretVersion = await GetLatestGitHubVersionAsync(ZapretRepo);
-
-                if (!string.IsNullOrEmpty(latestZapretVersion) &&
-                    !string.IsNullOrEmpty(zapretVersion) &&
-                    IsNewerVersion(latestZapretVersion, zapretVersion))
-                {
-                    zapretNeedsUpdate = true;
-                }
+                var current = GetInstalledZapretVersion(zapretPath);
+                var latest = await GetLatestGitHubVersionAsync(ZapretRepo);
+                zapretNeedsUpdate = IsOutdated(current, latest);
             }
 
-            if (tgWsProxyCheck)
+            if (tgWsInstalled)
             {
-                var tgWsProxyVersion = GetInstalledTgWsProxyVersion(settings.TgWsProxyPath);
-                var latestTgWsProxyVersion = await GetLatestGitHubVersionAsync(TgWsProxyRepo);
-
-                if (!string.IsNullOrEmpty(latestTgWsProxyVersion) &&
-                    !string.IsNullOrEmpty(tgWsProxyVersion) &&
-                    IsNewerVersion(latestTgWsProxyVersion, tgWsProxyVersion))
-                {
-                    tgWsProxyNeedsUpdate = true;
-                }
+                var current = GetInstalledTgWsProxyVersion(tgWsPath);
+                var latest = await GetLatestGitHubVersionAsync(TgWsProxyRepo);
+                tgWsNeedsUpdate = IsOutdated(current, latest);
             }
 
-            if (zapretNeedsUpdate || tgWsProxyNeedsUpdate)
-            {
-                string components = "";
-                if (zapretNeedsUpdate && tgWsProxyNeedsUpdate)
-                    components = "Zapret и TgWsProxy";
-                else if (zapretNeedsUpdate)
-                    components = "Zapret";
-                else
-                    components = "TgWsProxy";
+            if (!zapretNeedsUpdate && !tgWsNeedsUpdate)
+                return (false, "Все компоненты актуальны");
 
-                return (true, $"Доступно обновление для {components}");
-            }
+            string components = zapretNeedsUpdate && tgWsNeedsUpdate
+                ? "Zapret и TgWsProxy"
+                : zapretNeedsUpdate ? "Zapret" : "TgWsProxy";
 
-            return (false, "Все компоненты актуальны");
+            return (true, $"Доступно обновление для {components}");
         }
-        catch (Exception ex)
+        catch
         {
             return (false, "Не удалось проверить версии");
         }
@@ -83,25 +69,29 @@ public static class ComponentVersionService
             if (string.IsNullOrEmpty(zapretDir))
                 return null;
 
+            // в bat версия живая; version.txt раньше могли записать с GitHub без обновления файлов
+            var fromBat = ReadLocalVersion(serviceBatPath);
+            if (fromBat != null)
+                return fromBat;
+
             var versionFile = Path.Combine(zapretDir, "version.txt");
             if (File.Exists(versionFile))
             {
-                return File.ReadAllText(versionFile).Trim();
+                var fromFile = File.ReadAllText(versionFile).Trim();
+                if (LooksLikeVersion(fromFile))
+                    return fromFile;
             }
 
             var readmeFiles = Directory.GetFiles(zapretDir, "README*", SearchOption.TopDirectoryOnly);
             if (readmeFiles.Length > 0)
             {
                 var content = File.ReadAllText(readmeFiles[0]);
-                var versionMatch = System.Text.RegularExpressions.Regex.Match(content, @"version[:\s]+([0-9.]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-                if (versionMatch.Success)
-                {
-                    return versionMatch.Groups[1].Value;
-                }
+                var match = Regex.Match(content, @"version[:\s]+([0-9.]+)", RegexOptions.IgnoreCase);
+                if (match.Success)
+                    return match.Groups[1].Value;
             }
 
-            var fileInfo = new FileInfo(serviceBatPath);
-            return fileInfo.LastWriteTime.ToString("yyyy.MM.dd");
+            return null;
         }
         catch
         {
@@ -125,18 +115,13 @@ public static class ComponentVersionService
                 }
             }
 
-            var versionInfo = System.Diagnostics.FileVersionInfo.GetVersionInfo(exePath);
-            if (!string.IsNullOrEmpty(versionInfo.ProductVersion))
-            {
-                return versionInfo.ProductVersion.Trim();
-            }
-            if (!string.IsNullOrEmpty(versionInfo.FileVersion))
-            {
-                return versionInfo.FileVersion.Trim();
-            }
+            var info = System.Diagnostics.FileVersionInfo.GetVersionInfo(exePath);
+            if (!string.IsNullOrEmpty(info.ProductVersion))
+                return info.ProductVersion.Trim();
+            if (!string.IsNullOrEmpty(info.FileVersion))
+                return info.FileVersion.Trim();
 
-            var fileInfo = new FileInfo(exePath);
-            return fileInfo.LastWriteTime.ToString("yyyy.MM.dd");
+            return null;
         }
         catch
         {
@@ -144,24 +129,73 @@ public static class ComponentVersionService
         }
     }
 
-    private static async Task<string?> GetLatestGitHubVersionAsync(string repo)
+    public static bool LooksLikeVersion(string? version)
     {
-        try
-        {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("NetFix/1.0");
+        if (string.IsNullOrWhiteSpace(version)) return false;
+        version = version.Trim().TrimStart('v');
+        return Regex.IsMatch(version, @"^[0-9]+(\.[0-9]+)+");
+    }
 
-            var json = await http.GetStringAsync($"https://api.github.com/repos/{repo}/releases/latest");
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-
-            var version = root.GetProperty("tag_name").GetString() ?? "";
-            return version.TrimStart('v');
-        }
-        catch
+    public static string ResolveZapretPath(AppSettings settings)
+    {
+        if (!string.IsNullOrWhiteSpace(settings.ZapretPath))
         {
-            return null;
+            if (File.Exists(settings.ZapretPath))
+                return settings.ZapretPath;
+
+            if (Directory.Exists(settings.ZapretPath))
+            {
+                var bat = Path.Combine(settings.ZapretPath, "service.bat");
+                if (File.Exists(bat))
+                    return bat;
+            }
         }
+
+        var fallback = Path.Combine(DefaultZapretDir, "service.bat");
+        return File.Exists(fallback) ? fallback : settings.ZapretPath ?? "";
+    }
+
+    public static string ResolveTgWsPath(AppSettings settings)
+    {
+        if (!string.IsNullOrWhiteSpace(settings.TgWsProxyPath) && File.Exists(settings.TgWsProxyPath))
+            return settings.TgWsProxyPath;
+
+        string zapretDir = "";
+        var zapretPath = ResolveZapretPath(settings);
+        if (File.Exists(zapretPath))
+            zapretDir = Path.GetDirectoryName(zapretPath) ?? "";
+
+        foreach (var dir in new[] { zapretDir, DefaultZapretDir })
+        {
+            var found = FindTgWsInDir(dir);
+            if (found != null)
+                return found;
+        }
+
+        return settings.TgWsProxyPath ?? "";
+    }
+
+    public static bool BindExistingComponentPaths(AppSettings settings)
+    {
+        bool changed = false;
+
+        var zapret = ResolveZapretPath(settings);
+        if (File.Exists(zapret) &&
+            !string.Equals(settings.ZapretPath, zapret, StringComparison.OrdinalIgnoreCase))
+        {
+            settings.ZapretPath = zapret;
+            changed = true;
+        }
+
+        var tgWs = ResolveTgWsPath(settings);
+        if (File.Exists(tgWs) &&
+            !string.Equals(settings.TgWsProxyPath, tgWs, StringComparison.OrdinalIgnoreCase))
+        {
+            settings.TgWsProxyPath = tgWs;
+            changed = true;
+        }
+
+        return changed;
     }
 
     public static bool IsNewerVersion(string version1, string version2)
@@ -177,7 +211,6 @@ public static class ComponentVersionService
             if (Version.TryParse(numPart1, out var v1) && Version.TryParse(numPart2, out var v2))
             {
                 int comparison = v1.CompareTo(v2);
-
                 if (comparison != 0)
                     return comparison > 0;
 
@@ -197,6 +230,61 @@ public static class ComponentVersionService
         }
     }
 
+    // без нормальной версии лучше не качать заново
+    private static bool IsOutdated(string? current, string? latest)
+        => LooksLikeVersion(current) && LooksLikeVersion(latest) && IsNewerVersion(latest!, current!);
+
+    private static string? ReadLocalVersion(string serviceBatPath)
+    {
+        if (!File.Exists(serviceBatPath))
+            return null;
+
+        foreach (var line in File.ReadLines(serviceBatPath))
+        {
+            var match = Regex.Match(
+                line,
+                @"LOCAL_VERSION\s*=\s*""?([0-9]+\.[0-9]+(?:\.[0-9]+)?)""?",
+                RegexOptions.IgnoreCase);
+            if (match.Success)
+                return match.Groups[1].Value;
+        }
+
+        return null;
+    }
+
+    private static string? FindTgWsInDir(string dir)
+    {
+        if (string.IsNullOrEmpty(dir))
+            return null;
+
+        foreach (var name in TgWsExeNames)
+        {
+            var path = Path.Combine(dir, name);
+            if (File.Exists(path))
+                return path;
+        }
+
+        return null;
+    }
+
+    private static async Task<string?> GetLatestGitHubVersionAsync(string repo)
+    {
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("NetFix/1.0");
+
+            var json = await http.GetStringAsync($"https://api.github.com/repos/{repo}/releases/latest");
+            using var doc = JsonDocument.Parse(json);
+            var version = doc.RootElement.GetProperty("tag_name").GetString() ?? "";
+            return version.TrimStart('v');
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private static (string numericPart, string suffix) SplitVersionAndSuffix(string version)
     {
         int firstLetterIndex = -1;
@@ -210,13 +298,8 @@ public static class ComponentVersionService
         }
 
         if (firstLetterIndex == -1)
-        {
             return (version, "");
-        }
 
-        string numericPart = version.Substring(0, firstLetterIndex);
-        string suffix = version.Substring(firstLetterIndex);
-
-        return (numericPart, suffix);
+        return (version.Substring(0, firstLetterIndex), version.Substring(firstLetterIndex));
     }
 }

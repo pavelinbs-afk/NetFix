@@ -186,8 +186,10 @@ public static class AutoSetupService
     {
         try
         {
-            return Process.GetProcesses()
-                .Any(p =>
+            var procs = Process.GetProcesses();
+            try
+            {
+                return procs.Any(p =>
                 {
                     try
                     {
@@ -196,6 +198,11 @@ public static class AutoSetupService
                     }
                     catch { return false; }
                 });
+            }
+            finally
+            {
+                ProcessRunner.DisposeAll(procs);
+            }
         }
         catch { return false; }
     }

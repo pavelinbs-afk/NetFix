@@ -48,13 +48,28 @@ public static class SettingsService
     public static AppSettings Load()
     {
         EnsureMigrated();
-        if (!File.Exists(SettingsFile)) return new();
+
+        AppSettings settings;
         try
         {
-            var json = File.ReadAllText(SettingsFile);
-            return JsonSerializer.Deserialize<AppSettings>(json, JsonOpts) ?? new();
+            if (!File.Exists(SettingsFile))
+                settings = new();
+            else
+            {
+                var json = File.ReadAllText(SettingsFile);
+                settings = JsonSerializer.Deserialize<AppSettings>(json, JsonOpts) ?? new();
+            }
         }
-        catch { return new(); }
+        catch
+        {
+            settings = new();
+        }
+
+        // после переустановки NetFix пути часто пустые, а C:\Zapret уже на месте
+        if (ComponentVersionService.BindExistingComponentPaths(settings))
+            Save(settings);
+
+        return settings;
     }
 
     public static bool Save(AppSettings s)

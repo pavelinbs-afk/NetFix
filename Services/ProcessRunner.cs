@@ -51,6 +51,31 @@ public static class ProcessRunner
         }
     }
 
+    public static bool AnyByName(params string[] names)
+    {
+        foreach (var name in names)
+        {
+            var procs = Process.GetProcessesByName(name);
+            try
+            {
+                if (procs.Length > 0)
+                    return true;
+            }
+            finally
+            {
+                DisposeAll(procs);
+            }
+        }
+
+        return false;
+    }
+
+    public static void DisposeAll(Process[] procs)
+    {
+        foreach (var p in procs)
+            p.Dispose();
+    }
+
     // Для коротких команд вроде schtasks — без редиректа, просто ждём с таймаутом.
     public static int Run(string fileName, string args, int timeoutMs = 12000)
     {

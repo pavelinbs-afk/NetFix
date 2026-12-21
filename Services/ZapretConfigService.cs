@@ -579,9 +579,7 @@ public class ZapretConfigService
     {
         try
         {
-            if (Process.GetProcessesByName("winws").Length > 0)
-                return Task.FromResult(true);
-            if (Process.GetProcessesByName("nfqws").Length > 0)
+            if (ProcessRunner.AnyByName("winws", "nfqws"))
                 return Task.FromResult(true);
         }
         catch { }

@@ -82,8 +82,16 @@ public static class AntiCheatBypassService
 
             foreach (var name in AntiCheatProcesses)
             {
-                foreach (var p in Process.GetProcessesByName(name))
-                    knownPids.Add(p.Id);
+                var initial = Process.GetProcessesByName(name);
+                try
+                {
+                    foreach (var p in initial)
+                        knownPids.Add(p.Id);
+                }
+                finally
+                {
+                    ProcessRunner.DisposeAll(initial);
+                }
             }
 
             while (!token.IsCancellationRequested)
@@ -103,15 +111,22 @@ public static class AntiCheatBypassService
                     foreach (var name in AntiCheatProcesses)
                     {
                         var procs = Process.GetProcessesByName(name);
-                        foreach (var p in procs)
+                        try
                         {
-                            if (!knownPids.Contains(p.Id))
+                            foreach (var p in procs)
                             {
-                                knownPids.Add(p.Id);
-                                newGameDetected = true;
-                                detectedName = p.ProcessName;
-                                break;
+                                if (!knownPids.Contains(p.Id))
+                                {
+                                    knownPids.Add(p.Id);
+                                    newGameDetected = true;
+                                    detectedName = p.ProcessName;
+                                    break;
+                                }
                             }
+                        }
+                        finally
+                        {
+                            ProcessRunner.DisposeAll(procs);
                         }
                         if (newGameDetected) break;
                     }

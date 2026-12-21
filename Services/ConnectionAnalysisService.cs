@@ -64,123 +64,130 @@ public static class ConnectionAnalysisService
         var running = Process.GetProcesses();
         var groupedApps = new Dictionary<string, ProcessGroupingInfo>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var p in running)
+        try
         {
-            try
+            foreach (var p in running)
             {
-                if (p.Id <= 4) continue;
-                string rawName = p.ProcessName;
-
-                string windowTitle = "";
-                bool hasWindow = false;
                 try
                 {
-                    windowTitle = p.MainWindowTitle?.Trim() ?? "";
-                    hasWindow = p.MainWindowHandle != IntPtr.Zero && !string.IsNullOrWhiteSpace(windowTitle);
-                }
-                catch { }
+                    if (p.Id <= 4) continue;
+                    string rawName = p.ProcessName;
 
-                if (SystemNoiseProcesses.Contains(rawName) && !hasWindow)
+                    string windowTitle = "";
+                    bool hasWindow = false;
+                    try
+                    {
+                        windowTitle = p.MainWindowTitle?.Trim() ?? "";
+                        hasWindow = p.MainWindowHandle != IntPtr.Zero && !string.IsNullOrWhiteSpace(windowTitle);
+                    }
+                    catch { }
+
+                    if (SystemNoiseProcesses.Contains(rawName) && !hasWindow)
+                    {
+                        continue;
+                    }
+
+                    string exePath;
+                    string friendlyName;
+
+                    if (ProcessInfoCache.TryGetValue(p.Id, out var cachedInfo))
+                    {
+                        exePath = cachedInfo.ExePath;
+                        friendlyName = cachedInfo.FriendlyName;
+                    }
+                    else
+                    {
+                        exePath = "";
+                        try
+                        {
+                            exePath = p.MainModule?.FileName ?? "";
+                        }
+                        catch { }
+
+                        if (string.IsNullOrEmpty(exePath))
+                        {
+                            exePath = rawName + ".exe";
+                        }
+
+                        friendlyName = GetFriendlyAppName(rawName, exePath, windowTitle);
+                        ProcessInfoCache[p.Id] = (exePath, friendlyName);
+                    }
+
+                    string appKey = NormalizeAppKey(rawName);
+
+                    bool isCommon = CommonAppKeys.Contains(rawName) || CommonAppKeys.Contains(appKey);
+                    int socketCount = pidSocketCounts.TryGetValue(p.Id, out int cnt) ? cnt : 0;
+
+                    if (!groupedApps.TryGetValue(appKey, out var group))
+                    {
+                        group = new ProcessGroupingInfo
+                        {
+                            AppKey = appKey,
+                            FriendlyName = friendlyName,
+                            ExePath = exePath,
+                            IsCommon = isCommon,
+                            HasWindow = hasWindow,
+                            WindowTitle = windowTitle
+                        };
+                        groupedApps[appKey] = group;
+                    }
+
+                    group.ProcessIds.Add(p.Id);
+                    group.TotalSocketCount += socketCount;
+
+                    if (!group.HasWindow && hasWindow)
+                    {
+                        group.HasWindow = true;
+                        group.WindowTitle = windowTitle;
+                    }
+
+                    if (string.IsNullOrEmpty(group.ExePath) && !string.IsNullOrEmpty(exePath))
+                    {
+                        group.ExePath = exePath;
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            var result = new List<ProcessItemModel>();
+
+            foreach (var group in groupedApps.Values)
+            {
+                if (!group.HasWindow && !group.IsCommon && group.TotalSocketCount == 0)
                 {
                     continue;
                 }
 
-                string exePath;
-                string friendlyName;
+                var icon = GetIconForProcess(group.ExePath);
 
-                if (ProcessInfoCache.TryGetValue(p.Id, out var cachedInfo))
+                result.Add(new ProcessItemModel
                 {
-                    exePath = cachedInfo.ExePath;
-                    friendlyName = cachedInfo.FriendlyName;
-                }
-                else
-                {
-                    exePath = "";
-                    try
-                    {
-                        exePath = p.MainModule?.FileName ?? "";
-                    }
-                    catch { }
-
-                    if (string.IsNullOrEmpty(exePath))
-                    {
-                        exePath = rawName + ".exe";
-                    }
-
-                    friendlyName = GetFriendlyAppName(rawName, exePath, windowTitle);
-                    ProcessInfoCache[p.Id] = (exePath, friendlyName);
-                }
-
-                string appKey = NormalizeAppKey(rawName);
-
-                bool isCommon = CommonAppKeys.Contains(rawName) || CommonAppKeys.Contains(appKey);
-                int socketCount = pidSocketCounts.TryGetValue(p.Id, out int cnt) ? cnt : 0;
-
-                if (!groupedApps.TryGetValue(appKey, out var group))
-                {
-                    group = new ProcessGroupingInfo
-                    {
-                        AppKey = appKey,
-                        FriendlyName = friendlyName,
-                        ExePath = exePath,
-                        IsCommon = isCommon,
-                        HasWindow = hasWindow,
-                        WindowTitle = windowTitle
-                    };
-                    groupedApps[appKey] = group;
-                }
-
-                group.ProcessIds.Add(p.Id);
-                group.TotalSocketCount += socketCount;
-
-                if (!group.HasWindow && hasWindow)
-                {
-                    group.HasWindow = true;
-                    group.WindowTitle = windowTitle;
-                }
-
-                if (string.IsNullOrEmpty(group.ExePath) && !string.IsNullOrEmpty(exePath))
-                {
-                    group.ExePath = exePath;
-                }
+                    AppName = group.FriendlyName,
+                    DisplayName = group.FriendlyName,
+                    ExePath = group.ExePath,
+                    AppKey = group.AppKey,
+                    Icon = icon,
+                    ProcessIds = group.ProcessIds,
+                    WindowTitle = group.WindowTitle,
+                    ConnectionCount = group.TotalSocketCount,
+                    IsCommonApp = group.IsCommon,
+                    HasWindow = group.HasWindow
+                });
             }
-            catch
-            {
-            }
+
+            return result
+                .OrderByDescending(p => p.IsCommonApp)
+                .ThenByDescending(p => p.HasWindow)
+                .ThenByDescending(p => p.ConnectionCount)
+                .ThenBy(p => p.AppName)
+                .ToList();
         }
-
-        var result = new List<ProcessItemModel>();
-
-        foreach (var group in groupedApps.Values)
+        finally
         {
-            if (!group.HasWindow && !group.IsCommon && group.TotalSocketCount == 0)
-            {
-                continue;
-            }
-
-            var icon = GetIconForProcess(group.ExePath);
-
-            result.Add(new ProcessItemModel
-            {
-                AppName = group.FriendlyName,
-                DisplayName = group.FriendlyName,
-                ExePath = group.ExePath,
-                AppKey = group.AppKey,
-                Icon = icon,
-                ProcessIds = group.ProcessIds,
-                WindowTitle = group.WindowTitle,
-                ConnectionCount = group.TotalSocketCount,
-                IsCommonApp = group.IsCommon,
-                HasWindow = group.HasWindow
-            });
+            ProcessRunner.DisposeAll(running);
         }
-
-        return result
-            .OrderByDescending(p => p.IsCommonApp)
-            .ThenByDescending(p => p.HasWindow)
-            .ThenByDescending(p => p.ConnectionCount)
-            .ThenBy(p => p.AppName)
-            .ToList();
     }
 
     private class ProcessGroupingInfo

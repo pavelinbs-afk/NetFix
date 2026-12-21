@@ -3010,7 +3010,7 @@ public partial class MainWindow : Window
 
             CloseServicesPanel();
 
-            await RunAutoInstallAsync(preserveListsCB.IsChecked == true);
+            await RunAutoInstallAsync(preserveListsCB.IsChecked == true, forceReplace: true);
         };
 
         var cancelBtn = new Button
@@ -3234,8 +3234,10 @@ public partial class MainWindow : Window
                         string zapretCurrent, string zapretLatest, string tgWsProxyCurrent, string tgWsProxyLatest)>
         GetDetailedVersionInfoAsync()
     {
-        bool zapretInstalled = !string.IsNullOrEmpty(_settings.ZapretPath) && File.Exists(_settings.ZapretPath);
-        bool tgWsProxyInstalled = !string.IsNullOrEmpty(_settings.TgWsProxyPath) && File.Exists(_settings.TgWsProxyPath);
+        string zapretPath = ComponentVersionService.ResolveZapretPath(_settings);
+        string tgWsPath = ComponentVersionService.ResolveTgWsPath(_settings);
+        bool zapretInstalled = File.Exists(zapretPath);
+        bool tgWsProxyInstalled = File.Exists(tgWsPath);
 
         string zapretCurrent = "";
         string zapretLatest = "";
@@ -3247,23 +3249,35 @@ public partial class MainWindow : Window
 
         if (zapretInstalled)
         {
-            zapretCurrent = GetInstalledZapretVersion(_settings.ZapretPath) ?? "";
+            zapretCurrent = ComponentVersionService.GetInstalledZapretVersion(zapretPath) ?? "";
             zapretLatest = await GetLatestGitHubVersionAsync("Flowseal/zapret-discord-youtube") ?? "";
 
-            if (!string.IsNullOrEmpty(zapretLatest) && !string.IsNullOrEmpty(zapretCurrent))
+            if (ComponentVersionService.LooksLikeVersion(zapretCurrent) &&
+                ComponentVersionService.LooksLikeVersion(zapretLatest) &&
+                IsNewerVersion(zapretLatest, zapretCurrent))
             {
-                zapretNeedsUpdate = IsNewerVersion(zapretLatest, zapretCurrent);
+                zapretNeedsUpdate = true;
+            }
+            else if (string.IsNullOrEmpty(zapretCurrent))
+            {
+                zapretCurrent = "установлен";
             }
         }
 
         if (tgWsProxyInstalled)
         {
-            tgWsProxyCurrent = GetInstalledTgWsProxyVersion(_settings.TgWsProxyPath) ?? "";
+            tgWsProxyCurrent = ComponentVersionService.GetInstalledTgWsProxyVersion(tgWsPath) ?? "";
             tgWsProxyLatest = await GetLatestGitHubVersionAsync("Flowseal/tg-ws-proxy") ?? "";
 
-            if (!string.IsNullOrEmpty(tgWsProxyLatest) && !string.IsNullOrEmpty(tgWsProxyCurrent))
+            if (ComponentVersionService.LooksLikeVersion(tgWsProxyCurrent) &&
+                ComponentVersionService.LooksLikeVersion(tgWsProxyLatest) &&
+                IsNewerVersion(tgWsProxyLatest, tgWsProxyCurrent))
             {
-                tgWsProxyNeedsUpdate = IsNewerVersion(tgWsProxyLatest, tgWsProxyCurrent);
+                tgWsProxyNeedsUpdate = true;
+            }
+            else if (string.IsNullOrEmpty(tgWsProxyCurrent))
+            {
+                tgWsProxyCurrent = "установлен";
             }
         }
 
@@ -3271,108 +3285,6 @@ public partial class MainWindow : Window
 
         return (allUpToDate, zapretNeedsUpdate, tgWsProxyNeedsUpdate,
                 zapretCurrent, zapretLatest, tgWsProxyCurrent, tgWsProxyLatest);
-    }
-
-    private string? GetInstalledZapretVersion(string serviceBatPath)
-    {
-        try
-        {
-            var zapretDir = Path.GetDirectoryName(serviceBatPath);
-            if (string.IsNullOrEmpty(zapretDir))
-                return null;
-
-            var versionFile = Path.Combine(zapretDir, "version.txt");
-            if (File.Exists(versionFile))
-            {
-                var version = File.ReadAllText(versionFile).Trim();
-                if (!string.IsNullOrEmpty(version))
-                    return version;
-            }
-
-            var readmeFiles = Directory.GetFiles(zapretDir, "README*", SearchOption.TopDirectoryOnly);
-            foreach (var readme in readmeFiles)
-            {
-                try
-                {
-                    var content = File.ReadAllText(readme);
-                    var patterns = new[]
-                    {
-                        @"version[:\s]+([0-9]+\.[0-9]+\.[0-9]+[a-z]?)",
-                        @"v([0-9]+\.[0-9]+\.[0-9]+[a-z]?)",
-                        @"([0-9]+\.[0-9]+\.[0-9]+[a-z]?)"
-                    };
-
-                    foreach (var pattern in patterns)
-                    {
-                        var match = System.Text.RegularExpressions.Regex.Match(content, pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-                        if (match.Success)
-                        {
-                            return match.Groups[1].Value;
-                        }
-                    }
-                }
-                catch { }
-            }
-
-            return "установлен";
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private string? GetInstalledTgWsProxyVersion(string exePath)
-    {
-        try
-        {
-            var dir = Path.GetDirectoryName(exePath);
-            if (string.IsNullOrEmpty(dir))
-                return null;
-
-            var versionFile = Path.Combine(dir, "tgwsproxy_version.txt");
-            if (File.Exists(versionFile))
-            {
-                var version = File.ReadAllText(versionFile).Trim();
-                if (!string.IsNullOrEmpty(version))
-                    return version;
-            }
-
-            var versionInfo = System.Diagnostics.FileVersionInfo.GetVersionInfo(exePath);
-            if (!string.IsNullOrEmpty(versionInfo.ProductVersion))
-            {
-                var version = versionInfo.ProductVersion.Trim();
-                var parts = version.Split('.');
-
-                int lastNonZero = parts.Length - 1;
-                while (lastNonZero > 0 && parts[lastNonZero] == "0")
-                {
-                    lastNonZero--;
-                }
-
-                return string.Join(".", parts.Take(lastNonZero + 1));
-            }
-
-            if (!string.IsNullOrEmpty(versionInfo.FileVersion))
-            {
-                var version = versionInfo.FileVersion.Trim();
-                var parts = version.Split('.');
-
-                int lastNonZero = parts.Length - 1;
-                while (lastNonZero > 0 && parts[lastNonZero] == "0")
-                {
-                    lastNonZero--;
-                }
-
-                return string.Join(".", parts.Take(lastNonZero + 1));
-            }
-
-            return "установлен";
-        }
-        catch
-        {
-            return null;
-        }
     }
 
     private async Task<string?> GetLatestGitHubVersionAsync(string repo)
@@ -3415,70 +3327,38 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void InitializeVersionFiles()
+    private void InitializeVersionFiles()
     {
         try
         {
-            if (!string.IsNullOrEmpty(_settings.ZapretPath) && File.Exists(_settings.ZapretPath))
+            string zapretPath = ComponentVersionService.ResolveZapretPath(_settings);
+            if (File.Exists(zapretPath))
             {
-                var zapretDir = Path.GetDirectoryName(_settings.ZapretPath);
+                var zapretDir = Path.GetDirectoryName(zapretPath);
                 if (!string.IsNullOrEmpty(zapretDir))
                 {
                     var versionFile = Path.Combine(zapretDir, "version.txt");
-
                     if (!File.Exists(versionFile))
                     {
-                        try
-                        {
-                            var latestVersion = await GetLatestGitHubVersionAsync("Flowseal/zapret-discord-youtube");
-                            if (!string.IsNullOrEmpty(latestVersion))
-                            {
-                                File.WriteAllText(versionFile, latestVersion);
-
-                            }
-                        }
-                        catch { }
+                        var installed = ComponentVersionService.GetInstalledZapretVersion(zapretPath);
+                        if (ComponentVersionService.LooksLikeVersion(installed))
+                            File.WriteAllText(versionFile, installed);
                     }
                 }
             }
 
-            if (!string.IsNullOrEmpty(_settings.TgWsProxyPath) && File.Exists(_settings.TgWsProxyPath))
+            string tgWsPath = ComponentVersionService.ResolveTgWsPath(_settings);
+            if (File.Exists(tgWsPath))
             {
-                var tgWsDir = Path.GetDirectoryName(_settings.TgWsProxyPath);
+                var tgWsDir = Path.GetDirectoryName(tgWsPath);
                 if (!string.IsNullOrEmpty(tgWsDir))
                 {
                     var versionFile = Path.Combine(tgWsDir, "tgwsproxy_version.txt");
-
                     if (!File.Exists(versionFile))
                     {
-                        try
-                        {
-                            var versionInfo = System.Diagnostics.FileVersionInfo.GetVersionInfo(_settings.TgWsProxyPath);
-                            string? version = null;
-
-                            if (!string.IsNullOrEmpty(versionInfo.ProductVersion))
-                            {
-                                var parts = versionInfo.ProductVersion.Trim().Split('.');
-                                int lastNonZero = parts.Length - 1;
-                                while (lastNonZero > 0 && parts[lastNonZero] == "0")
-                                {
-                                    lastNonZero--;
-                                }
-                                version = string.Join(".", parts.Take(lastNonZero + 1));
-                            }
-
-                            if (string.IsNullOrEmpty(version))
-                            {
-                                version = await GetLatestGitHubVersionAsync("Flowseal/tg-ws-proxy");
-                            }
-
-                            if (!string.IsNullOrEmpty(version))
-                            {
-                                File.WriteAllText(versionFile, version);
-
-                            }
-                        }
-                        catch { }
+                        var installed = ComponentVersionService.GetInstalledTgWsProxyVersion(tgWsPath);
+                        if (ComponentVersionService.LooksLikeVersion(installed))
+                            File.WriteAllText(versionFile, installed);
                     }
                 }
             }
@@ -6097,6 +5977,12 @@ public partial class MainWindow : Window
     {
         if (_checkInProgress || _autoFixRunning || _isInstalling) return;
 
+        if (ComponentVersionService.BindExistingComponentPaths(_settings))
+        {
+            SettingsService.Save(_settings);
+            LoadSettingsToPanel();
+        }
+
         if (!_settings.EnableZapret && !_settings.EnableTgWsProxy)
         {
             AppendLog("Оба компонента отключены в настройках. Включите хотя бы один.", "warn");
@@ -6619,7 +6505,7 @@ public partial class MainWindow : Window
         ClearFixBusyState();
     }
 
-    private async Task RunAutoInstallAsync(bool preserveLists = false)
+    private async Task RunAutoInstallAsync(bool preserveLists = false, bool forceReplace = false)
     {
         _isInstalling = true;
         EnterWorkingState("Подготовка к установке...");
@@ -6656,7 +6542,8 @@ public partial class MainWindow : Window
                 AppendLog(err, "error");
             }),
             preserveLists: preserveLists,
-            forceReserve: useReserve
+            forceReserve: useReserve,
+            forceReplace: forceReplace
         );
 
         Dispatcher.Invoke(() => {
@@ -16540,7 +16427,7 @@ public partial class MainWindow : Window
                 var availability = await GitHubAvailabilityChecker.CheckAvailabilityAsync();
                 if (availability == GitHubAvailabilityResult.Available)
                 {
-                    AppendLog("GitHub доступен. Начинаю загрузку...");
+                    AppendLog("GitHub доступен. Проверяю, что уже стоит на диске...");
                     executeInstall = true;
                     useReserve = false;
                 }

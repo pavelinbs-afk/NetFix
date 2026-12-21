@@ -216,10 +216,19 @@ public static class DiagnosticsEngine
         var status = new AppStatus();
         try
         {
-            var names = Process.GetProcesses()
-                .Select(p => { try { return p.ProcessName.ToLowerInvariant(); } catch { return ""; } })
-                .Where(n => n.Length > 0)
-                .ToList();
+            var procs = Process.GetProcesses();
+            List<string> names;
+            try
+            {
+                names = procs
+                    .Select(p => { try { return p.ProcessName.ToLowerInvariant(); } catch { return ""; } })
+                    .Where(n => n.Length > 0)
+                    .ToList();
+            }
+            finally
+            {
+                ProcessRunner.DisposeAll(procs);
+            }
 
             string Match(string key) =>
                 names.FirstOrDefault(n => AppSignatures[key].Any(s => n.Contains(s))) ?? "";
